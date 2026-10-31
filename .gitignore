@@ -1,0 +1,10 @@
+node_modules/
+cache/
+out/
+.auth/
+.browser-profile/
+.npm-cache/
+*.log
+*.f32
+.DS_Store
+Thumbs.db

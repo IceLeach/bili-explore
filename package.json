@@ -1,0 +1,63 @@
+{
+  "name": "bili-explore",
+  "version": "1.0.0",
+  "description": "B 站探索与视频理解 CLI：UP 档案、投稿、动态、时间线、字幕、评论、弹幕、本地 ASR",
+  "type": "module",
+  "license": "MIT",
+  "main": "dist/cli.js",
+  "bin": {
+    "bili": "./bin/bili.mjs"
+  },
+  "files": [
+    "bin",
+    "dist",
+    "src",
+    "plugin",
+    "scripts",
+    "docs",
+    "SKILL.md",
+    "README.md",
+    "AGENTS.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "bili": "node src/cli.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node tests/unit.test.ts",
+    "asr:model": "node scripts/fetch-asr-model.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "prepack": "npm run build"
+  },
+  "keywords": [
+    "bilibili",
+    "bili",
+    "deepseek-harness",
+    "dsh",
+    "agent",
+    "cli",
+    "subtitle",
+    "danmaku",
+    "asr"
+  ],
+  "dependencies": {
+    "@napi-rs/canvas": "^1.0.13",
+    "playwright-core": "^1.64.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0",
+    "ffmpeg-static": "^5.3.0",
+    "sherpa-onnx-node": "^2.0.1"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./plugin/cordis.patch.yml"
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-tools": "*"
+  }
+}

@@ -1,0 +1,144 @@
+import { execFile } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { readFile, stat, unlink } from 'node:fs/promises';
+import { promisify } from 'node:util';
+import path from 'node:path';
+import { PROJECT_ROOT } from "./cache.js";
+import { BiliError } from "./errors.js";
+import { USER_AGENT } from "./session.js";
+const require = createRequire(import.meta.url);
+/** ffmpeg 是可选依赖：懒加载，没装时给明确提示而不是启动就崩。 */
+function ffmpegBinary() {
+    try {
+        const bin = require('ffmpeg-static');
+        if (!bin)
+            throw new Error('empty path');
+        return bin;
+    }
+    catch {
+        throw new BiliError('UNKNOWN', 'ASR 依赖未安装：ffmpeg-static', {
+            hint: '在项目（或插件安装目录）里跑 npm install ffmpeg-static sherpa-onnx-node',
+        });
+    }
+}
+export const MODEL_DIR = path.join(PROJECT_ROOT, 'cache', 'models', 'sherpa-onnx-paraformer-zh-2023-09-14');
+const SAMPLE_RATE = 16_000;
+const DEFAULT_CHUNK_SEC = 30;
+async function exists(file) {
+    try {
+        await stat(file);
+        return true;
+    }
+    catch {
+        return false;
+    }
+}
+/** 模型文件可能是 model.onnx（float32）或 model.int8.onnx（量化版）。 */
+async function modelFile() {
+    for (const name of ['model.onnx', 'model.int8.onnx']) {
+        const file = path.join(MODEL_DIR, name);
+        if (await exists(file))
+            return file;
+    }
+    return null;
+}
+export async function isModelReady() {
+    const model = await modelFile();
+    const tokens = await exists(path.join(MODEL_DIR, 'tokens.txt'));
+    return Boolean(model) && tokens;
+}
+/** 用 ffmpeg 把远程音频转成 16k 单声道 f32le，返回原始采样。 */
+async function fetchAudioSamples(url, outFile) {
+    const args = [
+        '-y',
+        '-loglevel',
+        'error',
+        '-headers',
+        `Referer: https://www.bilibili.com/\r\nUser-Agent: ${USER_AGENT}\r\n`,
+        '-i',
+        url,
+        '-vn',
+        '-ac',
+        '1',
+        '-ar',
+        String(SAMPLE_RATE),
+        '-f',
+        'f32le',
+        outFile,
+    ];
+    try {
+        await promisify(execFile)(ffmpegBinary(), args, { maxBuffer: 8 * 1024 * 1024, timeout: 10 * 60_000 });
+    }
+    catch (err) {
+        throw new BiliError('NETWORK', 'ffmpeg 拉音频失败', {
+            hint: '音频地址可能过期（playurl 有有效期），重新跑一次；也可能是网络问题',
+            details: { cause: err instanceof Error ? err.message.slice(0, 300) : String(err) },
+        });
+    }
+    const buf = await readFile(outFile);
+    // 复制一次，保证字节对齐
+    return new Float32Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+}
+/** 本地转写（sherpa-onnx + Paraformer）。按 chunk 切段识别，时间戳精确到 chunk 起点。 */
+export async function transcribe(audioUrl, options = {}) {
+    if (!(await isModelReady())) {
+        throw new BiliError('UNKNOWN', 'ASR 模型还没下载', {
+            hint: `跑 node scripts/fetch-asr-model.ts 下载到 ${MODEL_DIR}`,
+        });
+    }
+    const model = await modelFile();
+    if (!model) {
+        throw new BiliError('UNKNOWN', '模型文件缺失');
+    }
+    const started = Date.now();
+    const rawFile = path.join(PROJECT_ROOT, 'cache', `asr-${Date.now()}.f32`);
+    const samples = await fetchAudioSamples(audioUrl, rawFile);
+    const audioSec = samples.length / SAMPLE_RATE;
+    // 采样已经读进内存，临时文件不再需要；不删会一直堆在 cache/ 里
+    await unlink(rawFile).catch(() => undefined);
+    let sherpa;
+    try {
+        sherpa = require('sherpa-onnx-node');
+    }
+    catch {
+        throw new BiliError('UNKNOWN', 'ASR 依赖未安装：sherpa-onnx-node', {
+            hint: '在项目（或插件安装目录）里跑 npm install ffmpeg-static sherpa-onnx-node',
+        });
+    }
+    const recognizer = new sherpa.OfflineRecognizer({
+        featConfig: { sampleRate: SAMPLE_RATE, featureDim: 80 },
+        modelConfig: {
+            paraformer: { model },
+            tokens: path.join(MODEL_DIR, 'tokens.txt'),
+            numThreads: Math.max(1, Math.min(4, (await import('node:os')).cpus().length - 1)),
+            provider: 'cpu',
+            debug: 0,
+        },
+    });
+    const chunkSamples = Math.max(5, options.chunkSec ?? DEFAULT_CHUNK_SEC) * SAMPLE_RATE;
+    const segments = [];
+    for (let offset = 0; offset < samples.length; offset += chunkSamples) {
+        const chunk = samples.subarray(offset, Math.min(samples.length, offset + chunkSamples));
+        const stream = recognizer.createStream();
+        stream.acceptWaveform({
+            samples: chunk,
+            sampleRate: SAMPLE_RATE,
+        });
+        recognizer.decode(stream);
+        const result = recognizer.getResult(stream);
+        const text = (result.text ?? '').trim();
+        const from = offset / SAMPLE_RATE;
+        const to = Math.min(audioSec, (offset + chunk.length) / SAMPLE_RATE);
+        if (text)
+            segments.push({ from: round1(from), to: round1(to), text });
+        options.onProgress?.(to, audioSec);
+    }
+    return {
+        segments,
+        audioSec: round1(audioSec),
+        elapsedSec: round1((Date.now() - started) / 1000),
+    };
+}
+function round1(n) {
+    return Math.round(n * 10) / 10;
+}
