@@ -101,6 +101,49 @@ async function fetchAudioSamples(url: string, outFile: string): Promise<Float32A
   return new Float32Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength))
 }
 
+export interface AudioDownloadOptions {
+  /** 输出文件（.wav / .mp3）。 */
+  outFile: string
+  /** 只取某一段（秒）。 */
+  segment?: { from: number; to: number }
+}
+
+/** 用 ffmpeg 把远程音频保存成本地文件（wav / mp3）。 */
+export async function downloadAudio(
+  url: string,
+  options: AudioDownloadOptions,
+): Promise<{ file: string; bytes: number }> {
+  const args = [
+    '-y',
+    '-loglevel',
+    'error',
+    '-headers',
+    `Referer: https://www.bilibili.com/\r\nUser-Agent: ${USER_AGENT}\r\n`,
+  ]
+  if (options.segment) {
+    args.push('-ss', String(options.segment.from), '-t', String(options.segment.to - options.segment.from))
+  }
+  args.push('-i', url, '-vn')
+  if (options.outFile.toLowerCase().endsWith('.mp3')) {
+    args.push('-ac', '2', '-ar', '44100', '-b:a', '192k')
+  } else {
+    args.push('-ac', '1', '-ar', '44100')
+  }
+  args.push(options.outFile)
+
+  try {
+    await promisify(execFile)(ffmpegBinary(), args, { maxBuffer: 8 * 1024 * 1024, timeout: 10 * 60_000 })
+  } catch (err) {
+    throw new BiliError('NETWORK', 'ffmpeg 拉音频失败', {
+      hint: '音频地址可能过期（playurl 有有效期），重新跑一次；也可能是网络问题',
+      details: { cause: err instanceof Error ? err.message.slice(0, 300) : String(err) },
+    })
+  }
+
+  const info = await stat(options.outFile)
+  return { file: options.outFile, bytes: info.size }
+}
+
 /** 本地转写（sherpa-onnx + Paraformer）。按 chunk 切段识别，时间戳精确到 chunk 起点。 */
 export async function transcribe(
   audioUrl: string,

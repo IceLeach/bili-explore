@@ -236,6 +236,20 @@ node dist/cli.js asr <BV号|av号|链接> [--chunk 30] [--segment 0-120] [--refr
 - 只在**没有字幕**时用；字幕存在时 `read --asr` 会自动忽略它。
 - 纯音乐/无语音的视频可能只出几个语气词，别当失败。
 
+### `audio` — 下载音频
+
+```bash
+node dist/cli.js audio <BV号|av号|链接> [--out <path>] [--format wav|mp3] [--segment 0-120]
+```
+
+- 匿名可用。
+- 参数：
+  - `--out`：输出路径，默认当前目录 `<BV>.wav`
+  - `--format`：`wav`（默认，单声道 44.1k）或 `mp3`（双声道 192k）
+  - `--segment`：只取某一段（秒），格式 `30-90`
+- 输出：`bvid / cid / title / duration / out / format / bytes / elapsed_sec`。
+- 用途：给转写、训练集准备素材；拿的是最高码率 DASH 音频轨，地址有有效期，失败就重跑。
+
 ### `play` — 真播
 
 ```bash

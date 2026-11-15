@@ -25,7 +25,7 @@ node dist/cli.js --version        # 应输出 0.9.x
 node dist/cli.js login
 ```
 
-匿名可用的：`search` / `peek` / `works` / `comments` / `replies` / `danmaku` / `chain`。
+匿名可用的：`search` / `peek` / `works` / `comments` / `replies` / `danmaku` / `chain` / `audio`。
 
 ## 探索
 
@@ -98,6 +98,14 @@ node dist/cli.js read <BV> --asr                         # 没字幕时本地转
 
 字幕带时间戳，可直接引用（`02:15`）。长视频先 `--segment` 分段，别一次塞满上下文。
 `asr` 是本地 CPU 转写，精度 = `--chunk`（默认 30 秒），只在没字幕时用。
+
+### 下载音频：`audio`
+
+```bash
+node dist/cli.js audio <BV> [--out <path>] [--format wav|mp3] [--segment 0-120]
+```
+
+匿名可用。默认存到当前目录 `<BV>.wav`，单声道 44.1k；`--format mp3` 是双声道 192k。`--segment` 只取一段。
 
 ### 看反应：`comments` / `replies` / `danmaku`
 
