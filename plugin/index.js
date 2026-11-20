@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { promisify } from 'node:util'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -7,7 +8,14 @@ export const name = 'dsh-bili-explore'
 export const inject = ['tools']
 
 const here = path.dirname(fileURLToPath(import.meta.url))
-const CLI = process.env.BILI_EXPLORE_CLI || path.resolve(here, '..', 'dist', 'cli.js')
+const cliCandidates = [
+  // 开发布局：bili-explore/plugin -> bili-explore/dist
+  path.resolve(here, '..', 'dist', 'cli.js'),
+  // 安装布局：node_modules/dsh-bili-explore -> node_modules/bili-explore/dist
+  path.resolve(here, '..', 'bili-explore', 'dist', 'cli.js'),
+]
+const CLI =
+  process.env.BILI_EXPLORE_CLI || cliCandidates.find((candidate) => existsSync(candidate)) || cliCandidates[0]
 const NODE = process.env.BILI_VIDEO_NODE || 'node'
 const execFileAsync = promisify(execFile)
 

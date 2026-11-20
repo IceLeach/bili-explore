@@ -1,4 +1,4 @@
 # dsh bundle patch: 把 bili-explore 插件插进 profile 的层栈
 - insert:
     - id: bili-explore
-      name: bili-explore
+      name: dsh-bili-explore
