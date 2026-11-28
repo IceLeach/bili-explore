@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { readFile, stat, unlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, unlink } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import { PROJECT_ROOT } from "./cache.js";
@@ -11,15 +11,13 @@ const require = createRequire(import.meta.url);
 function ffmpegBinary() {
     try {
         const bin = require('ffmpeg-static');
-        if (!bin)
-            throw new Error('empty path');
-        return bin;
+        if (bin)
+            return bin;
     }
     catch {
-        throw new BiliError('UNKNOWN', 'ASR 依赖未安装：ffmpeg-static', {
-            hint: '在项目（或插件安装目录）里跑 npm install ffmpeg-static sherpa-onnx-node',
-        });
+        // ffmpeg-static 没装（插件安装版通常只有 dependencies）→ 回退到 PATH
     }
+    return process.env.FFMPEG_PATH || 'ffmpeg';
 }
 export const MODEL_DIR = path.join(PROJECT_ROOT, 'cache', 'models', 'sherpa-onnx-paraformer-zh-2023-09-14');
 const SAMPLE_RATE = 16_000;
@@ -78,6 +76,94 @@ async function fetchAudioSamples(url, outFile) {
     const buf = await readFile(outFile);
     // 复制一次，保证字节对齐
     return new Float32Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+}
+/** 用 ffmpeg 把远程音频保存成本地文件（wav / mp3）。 */
+export async function downloadAudio(url, options) {
+    const args = [
+        '-y',
+        '-loglevel',
+        'error',
+        '-headers',
+        `Referer: https://www.bilibili.com/\r\nUser-Agent: ${USER_AGENT}\r\n`,
+    ];
+    if (options.segment) {
+        args.push('-ss', String(options.segment.from), '-t', String(options.segment.to - options.segment.from));
+    }
+    args.push('-i', url, '-vn');
+    if (options.outFile.toLowerCase().endsWith('.mp3')) {
+        args.push('-ac', '2', '-ar', '44100', '-b:a', '192k');
+    }
+    else {
+        args.push('-ac', '1', '-ar', '44100');
+    }
+    args.push(options.outFile);
+    try {
+        await promisify(execFile)(ffmpegBinary(), args, { maxBuffer: 8 * 1024 * 1024, timeout: 10 * 60_000 });
+    }
+    catch (err) {
+        throw new BiliError('NETWORK', 'ffmpeg 拉音频失败', {
+            hint: '音频地址可能过期（playurl 有有效期），重新跑一次；也可能是网络问题',
+            details: { cause: err instanceof Error ? err.message.slice(0, 300) : String(err) },
+        });
+    }
+    const info = await stat(options.outFile);
+    return { file: options.outFile, bytes: info.size };
+}
+/** 下载 DASH 视频轨（有音频轨就一起合并），输出 mp4。 */
+export async function downloadVideo(videoUrl, options) {
+    const cacheRoot = path.join(PROJECT_ROOT, 'cache');
+    await mkdir(cacheRoot, { recursive: true });
+    const dir = await mkdtemp(path.join(cacheRoot, 'video-'));
+    const videoFile = path.join(dir, 'video.mp4');
+    const audioFile = path.join(dir, 'audio.m4a');
+    try {
+        await ffmpegPull(videoUrl, videoFile, options.segment);
+        const args = ['-y', '-loglevel', 'error', '-i', videoFile];
+        if (options.audioUrl) {
+            await ffmpegPull(options.audioUrl, audioFile, options.segment);
+            args.push('-i', audioFile);
+        }
+        args.push('-c', 'copy', options.outFile);
+        try {
+            await promisify(execFile)(ffmpegBinary(), args, {
+                maxBuffer: 8 * 1024 * 1024,
+                timeout: 10 * 60_000,
+            });
+        }
+        catch (err) {
+            throw new BiliError('NETWORK', 'ffmpeg 合并音视频失败', {
+                hint: '视频地址可能过期，重新跑一次；或换一条视频',
+                details: { cause: err instanceof Error ? err.message.slice(0, 300) : String(err) },
+            });
+        }
+        const info = await stat(options.outFile);
+        return { file: options.outFile, bytes: info.size };
+    }
+    finally {
+        await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    }
+}
+async function ffmpegPull(url, outFile, segment) {
+    const args = [
+        '-y',
+        '-loglevel',
+        'error',
+        '-headers',
+        `Referer: https://www.bilibili.com/\r\nUser-Agent: ${USER_AGENT}\r\n`,
+    ];
+    if (segment) {
+        args.push('-ss', String(segment.from), '-t', String(segment.to - segment.from));
+    }
+    args.push('-i', url, '-c', 'copy', outFile);
+    try {
+        await promisify(execFile)(ffmpegBinary(), args, { maxBuffer: 8 * 1024 * 1024, timeout: 10 * 60_000 });
+    }
+    catch (err) {
+        throw new BiliError('NETWORK', 'ffmpeg 拉视频流失败', {
+            hint: '视频地址可能过期（playurl 有有效期），重新跑一次；也可能是网络问题',
+            details: { cause: err instanceof Error ? err.message.slice(0, 1500) : String(err) },
+        });
+    }
 }
 /** 本地转写（sherpa-onnx + Paraformer）。按 chunk 切段识别，时间戳精确到 chunk 起点。 */
 export async function transcribe(audioUrl, options = {}) {

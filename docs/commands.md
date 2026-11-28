@@ -250,6 +250,20 @@ node dist/cli.js audio <BV号|av号|链接> [--out <path>] [--format wav|mp3] [-
 - 输出：`bvid / cid / title / duration / out / format / bytes / elapsed_sec`。
 - 用途：给转写、训练集准备素材；拿的是最高码率 DASH 音频轨，地址有有效期，失败就重跑。
 
+### `video` — 下载视频
+
+```bash
+node dist/cli.js video <BV号|av号|链接> [--out <path>] [--segment 0-120]
+```
+
+- 匿名可用；清晰度受登录/大会员限制（实测未登录可拿 480p）。
+- 参数：
+  - `--out`：输出路径，默认当前目录 `<BV>.mp4`
+  - `--segment`：只取某一段（秒），格式 `30-90`
+- 输出：`bvid / cid / title / duration / resolution / out / format / bytes / elapsed_sec`。
+- 流程：取最高分辨率视频轨 + 音频轨，下载后 ffmpeg 合并成 mp4。
+- 注意：临时文件用 `.mp4` / `.m4a` 扩展名（ffmpeg 不认 `.m4s` 输出）。
+
 ### `play` — 真播
 
 ```bash

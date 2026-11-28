@@ -64,6 +64,21 @@ function buildArgs(args) {
       if (args.segment) out.push('--segment', String(args.segment))
       return out
     }
+    case 'audio': {
+      if (!target) throw new Error('bili: audio 需要 target')
+      const out = ['audio', target]
+      if (args.out) out.push('--out', String(args.out))
+      if (args.format) out.push('--format', String(args.format))
+      if (args.segment) out.push('--segment', String(args.segment))
+      return out
+    }
+    case 'video': {
+      if (!target) throw new Error('bili: video 需要 target')
+      const out = ['video', target]
+      if (args.out) out.push('--out', String(args.out))
+      if (args.segment) out.push('--segment', String(args.segment))
+      return out
+    }
     case 'summary': {
       if (!target) throw new Error('bili: summary 需要 target')
       return ['summary', target]
@@ -168,7 +183,7 @@ export async function apply(ctx) {
         'search 搜视频（匿名）、peek 取「值不值得看」的证据（元信息+3帧+相关推荐）、' +
         'read 读带时间戳字幕+画面帧（需登录）、summary 官方 AI 总结（需登录）、' +
         'comments 评论区（热门/最新）、replies 某条主楼的楼中楼、danmaku 弹幕密度与高频梗、' +
-        'asr 本地语音转写（无字幕兜底）、play 真开浏览器播放、' +
+        'asr 本地语音转写（无字幕兜底）、audio 下载音频、video 下载视频、play 真开浏览器播放、' +
         'up UP 档案（昵称/粉丝/投稿/合集/最近动态）、works UP 投稿列表、feed UP 动态流、opus 单条动态全文、' +
         'timeline 视频+动态按时间合并、chain 一条视频的上下文（同 UP 前后投稿/合集/提到的 BV）。' +
         '默认不写文件；只有 save=report/transcript/both 时才落盘到项目 out/ 目录。' +
@@ -186,6 +201,8 @@ export async function apply(ctx) {
             'replies',
             'danmaku',
             'asr',
+            'audio',
+            'video',
             'play',
             'up',
             'works',
@@ -220,6 +237,8 @@ export async function apply(ctx) {
         bucket: { type: 'number', description: 'danmaku 统计窗口秒数，5–300，默认 30' },
         asr: { type: 'boolean', description: 'read 时若没字幕，走本地 ASR 转写' },
         chunk: { type: 'number', description: 'asr/read 的分段秒数，5–120，默认 30' },
+        out: { type: 'string', description: 'audio/video 的输出路径（含文件名）' },
+        format: { type: 'string', enum: ['wav', 'mp3'], description: 'audio 的格式，默认 wav' },
         root: { type: 'string', description: 'replies 要展开的主楼 rpid（从 comments 的 items[].rpid 拿）' },
         withReplies: {
           type: 'number',

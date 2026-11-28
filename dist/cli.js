@@ -3,14 +3,14 @@ import { parseArgs } from 'node:util';
 import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { BiliSession } from "./session.js";
-import { fetchAudioTrack, fetchComments, fetchConclusion, fetchDanmaku, fetchDynamicFeed, fetchOpusDetail, fetchPlayerV2, fetchRelated, fetchReplies, fetchSearch, fetchSeasons, fetchSeasonArchives, fetchSubtitleBody, fetchUserInfo, fetchUserStat, fetchUserWorks, fetchView, fetchVideoshot, parseTarget, pickSubtitleTrack, searchUsers, summarizeDanmaku, } from "./api.js";
+import { fetchAudioTrack, fetchComments, fetchConclusion, fetchDanmaku, fetchDynamicFeed, fetchOpusDetail, fetchPlayerV2, fetchRelated, fetchReplies, fetchSearch, fetchSeasons, fetchSeasonArchives, fetchSubtitleBody, fetchUserInfo, fetchUserStat, fetchUserWorks, fetchView, fetchVideoTrack, fetchVideoshot, parseTarget, pickSubtitleTrack, searchUsers, summarizeDanmaku, } from "./api.js";
 import { entriesFromPvdata, normalizeEntries, pickTargets, writeFrames } from "./frames.js";
 import { CACHE_ROOT, cachePaths, fileExists, readJson, writeJson } from "./cache.js";
 import { BiliError, asBiliError } from "./errors.js";
 import { AUTH_FILE, fetchNav, loadAuth, login } from "./auth.js";
 import { openBrowser, playVideo } from "./player.js";
 import { saveOutputs } from "./save.js";
-import { transcribe } from "./asr.js";
+import { downloadAudio, downloadVideo, transcribe } from "./asr.js";
 const VERSION = '1.0.0';
 function log(message, verbose) {
     if (verbose)
@@ -29,6 +29,8 @@ function usage() {
   bili replies  <BV号|av号|链接> --root <rpid> [--limit 20] [--page 1]
   bili danmaku  <BV号|av号|链接> [--sample 30] [--bucket 30]
   bili asr      <BV号|av号|链接> [--chunk 30] [--segment 0-120] [--refresh]
+  bili audio    <BV号|av号|链接> [--out <path>] [--format wav|mp3] [--segment 0-120]
+  bili video    <BV号|av号|链接> [--out <path>] [--segment 0-120]
   bili up       <mid|空间链接|昵称>
   bili works    <mid|空间链接|昵称> [--limit 20] [--page 1] [--order pubdate|click]
   bili feed     <mid|空间链接|昵称> [--limit 20] [--since 2026-10-01] [--type video|image|forward|article]
@@ -49,6 +51,8 @@ function usage() {
   danmaku  取弹幕，压成「哪几段热闹 + 反复刷的梗 + 抽样原句」。
   asr      本地语音转写（无字幕时的兜底）：ffmpeg 拉音频 + sherpa-onnx 中文模型。
            read --asr 会自动在无字幕时走这条路。
+  audio    下载音频到本地（wav/mp3），可截取片段；默认存到当前目录 <BV>.wav。
+  video    下载视频（最高分辨率，自动合并音频），默认存到当前目录 <BV>.mp4。
   up       UP 档案：昵称/签名/粉丝/投稿数/最近投稿/合集/最近动态。
   works    UP 投稿列表（分页、按时间或播放排序）。
   feed     UP 动态流（视频动态带 bvid，图文带正文）。
@@ -443,6 +447,73 @@ async function cmdAsr(args, options) {
         elapsed_sec: elapsedSec,
         count: out.length,
         segments: out,
+        fetched_at: new Date().toISOString(),
+    };
+}
+async function cmdAudio(args, options) {
+    const raw = args[0];
+    if (!raw) {
+        throw new BiliError('BAD_ARGS', '缺少视频参数', { hint: '例如：bili audio BV1d8pU6xEZX' });
+    }
+    const target = parseTarget(raw);
+    const auth = await loadAuth();
+    const session = new BiliSession(auth?.cookies);
+    await session.ensureAnonymous();
+    const view = await fetchView(session, target);
+    const track = await fetchAudioTrack(session, view.bvid, view.cid);
+    const outFile = options.out ?? path.join(process.cwd(), `${view.bvid}.${options.format}`);
+    const segment = options.segment ? parseSegment(options.segment) : undefined;
+    const started = Date.now();
+    log(`audio: ${view.title} (cid=${view.cid})`, options.verbose);
+    const result = await downloadAudio(track.url, { outFile, segment });
+    return {
+        ok: true,
+        bvid: view.bvid,
+        cid: view.cid,
+        title: view.title,
+        duration: view.duration,
+        out: result.file,
+        format: options.format,
+        bytes: result.bytes,
+        elapsed_sec: Math.round((Date.now() - started) / 100) / 10,
+        fetched_at: new Date().toISOString(),
+    };
+}
+async function cmdVideo(args, options) {
+    const raw = args[0];
+    if (!raw) {
+        throw new BiliError('BAD_ARGS', '缺少视频参数', { hint: '例如：bili video BV1d8pU6xEZX' });
+    }
+    const target = parseTarget(raw);
+    const auth = await loadAuth();
+    const session = new BiliSession(auth?.cookies);
+    await session.ensureAnonymous();
+    const view = await fetchView(session, target);
+    const video = await fetchVideoTrack(session, view.bvid, view.cid);
+    let audioUrl;
+    try {
+        const audio = await fetchAudioTrack(session, view.bvid, view.cid);
+        audioUrl = audio.url;
+    }
+    catch {
+        audioUrl = undefined;
+    }
+    const outFile = options.out ?? path.join(process.cwd(), `${view.bvid}.mp4`);
+    const segment = options.segment ? parseSegment(options.segment) : undefined;
+    const started = Date.now();
+    log(`video: ${view.title} (cid=${view.cid}, ${video.width}x${video.height})`, options.verbose);
+    const result = await downloadVideo(video.url, { outFile, audioUrl, segment });
+    return {
+        ok: true,
+        bvid: view.bvid,
+        cid: view.cid,
+        title: view.title,
+        duration: view.duration,
+        resolution: `${video.width}x${video.height}`,
+        out: result.file,
+        format: 'mp4',
+        bytes: result.bytes,
+        elapsed_sec: Math.round((Date.now() - started) / 100) / 10,
         fetched_at: new Date().toISOString(),
     };
 }
@@ -943,6 +1014,8 @@ function parseCli() {
                 bucket: { type: 'string', default: '30' },
                 asr: { type: 'boolean', default: false },
                 chunk: { type: 'string', default: '30' },
+                out: { type: 'string' },
+                format: { type: 'string', default: 'wav' },
                 root: { type: 'string' },
                 'with-replies': { type: 'string', default: '0' },
                 since: { type: 'string' },
@@ -1031,6 +1104,10 @@ async function main() {
     if (!Number.isInteger(chunk) || chunk < 5 || chunk > 120) {
         throw new BiliError('BAD_ARGS', `--chunk 需要 5–120 的秒数，收到 ${String(values.chunk)}`);
     }
+    const format = values.format;
+    if (format !== 'wav' && format !== 'mp3') {
+        throw new BiliError('BAD_ARGS', `--format 只能是 wav / mp3，收到 ${format}`);
+    }
     const withReplies = Number(values['with-replies']);
     if (!Number.isInteger(withReplies) || withReplies < 0 || withReplies > 20) {
         throw new BiliError('BAD_ARGS', `--with-replies 需要 0–20 的整数，收到 ${String(values['with-replies'])}`);
@@ -1064,6 +1141,8 @@ async function main() {
         bucket,
         asr: values.asr ?? false,
         chunk,
+        out: values.out,
+        format: format,
         root: values.root,
         withReplies,
         since: values.since,
@@ -1112,6 +1191,16 @@ async function main() {
         }
         case 'asr': {
             const result = await cmdAsr(rest, options);
+            emit(result, options.pretty);
+            return;
+        }
+        case 'audio': {
+            const result = await cmdAudio(rest, options);
+            emit(result, options.pretty);
+            return;
+        }
+        case 'video': {
+            const result = await cmdVideo(rest, options);
             emit(result, options.pretty);
             return;
         }

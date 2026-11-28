@@ -18,6 +18,7 @@ summary   官方 AI 总结
 comments  评论区        replies  楼中楼
 danmaku   弹幕密度与梗   asr      本地语音转写（无字幕兜底）
 audio     下载音频（wav/mp3）
+video     下载视频（mp4）
 play      真开浏览器播放  login    扫码登录
 ```
 

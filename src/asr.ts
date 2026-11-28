@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { mkdtemp, readFile, rm, stat, unlink } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, unlink } from 'node:fs/promises'
 import { promisify } from 'node:util'
 import path from 'node:path'
 import { PROJECT_ROOT } from './cache.ts'
@@ -13,13 +13,11 @@ const require = createRequire(import.meta.url)
 function ffmpegBinary(): string {
   try {
     const bin = require('ffmpeg-static') as string | null
-    if (!bin) throw new Error('empty path')
-    return bin
+    if (bin) return bin
   } catch {
-    throw new BiliError('UNKNOWN', 'ASR 依赖未安装：ffmpeg-static', {
-      hint: '在项目（或插件安装目录）里跑 npm install ffmpeg-static sherpa-onnx-node',
-    })
+    // ffmpeg-static 没装（插件安装版通常只有 dependencies）→ 回退到 PATH
   }
+  return process.env.FFMPEG_PATH || 'ffmpeg'
 }
 
 export const MODEL_DIR = path.join(PROJECT_ROOT, 'cache', 'models', 'sherpa-onnx-paraformer-zh-2023-09-14')
@@ -155,7 +153,9 @@ export async function downloadVideo(
   videoUrl: string,
   options: VideoDownloadOptions,
 ): Promise<{ file: string; bytes: number }> {
-  const dir = await mkdtemp(path.join(PROJECT_ROOT, 'cache', 'video-'))
+  const cacheRoot = path.join(PROJECT_ROOT, 'cache')
+  await mkdir(cacheRoot, { recursive: true })
+  const dir = await mkdtemp(path.join(cacheRoot, 'video-'))
   const videoFile = path.join(dir, 'video.mp4')
   const audioFile = path.join(dir, 'audio.m4a')
   try {

@@ -25,7 +25,7 @@ node dist/cli.js --version        # 应输出 0.9.x
 node dist/cli.js login
 ```
 
-匿名可用的：`search` / `peek` / `works` / `comments` / `replies` / `danmaku` / `chain` / `audio`。
+匿名可用的：`search` / `peek` / `works` / `comments` / `replies` / `danmaku` / `chain` / `audio` / `video`。
 
 ## 探索
 
@@ -106,6 +106,14 @@ node dist/cli.js audio <BV> [--out <path>] [--format wav|mp3] [--segment 0-120]
 ```
 
 匿名可用。默认存到当前目录 `<BV>.wav`，单声道 44.1k；`--format mp3` 是双声道 192k。`--segment` 只取一段。
+
+### 下载视频：`video`
+
+```bash
+node dist/cli.js video <BV> [--out <path>] [--segment 0-120]
+```
+
+匿名可用，但清晰度受登录/大会员限制。取最高分辨率视频轨 + 音频轨，合并成 mp4，默认存到当前目录 `<BV>.mp4`。
 
 ### 看反应：`comments` / `replies` / `danmaku`
 
