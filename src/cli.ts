@@ -21,6 +21,7 @@ import {
   fetchUserStat,
   fetchUserWorks,
   fetchView,
+  fetchVideoTrack,
   fetchVideoshot,
   parseTarget,
   pickSubtitleTrack,
@@ -46,7 +47,7 @@ import { openBrowser, playVideo } from './player.ts'
 import type { PlayMode, PlayResult } from './player.ts'
 import { saveOutputs } from './save.ts'
 import type { ReportMeta } from './save.ts'
-import { downloadAudio, transcribe } from './asr.ts'
+import { downloadAudio, downloadVideo, transcribe } from './asr.ts'
 
 const VERSION = '1.0.0'
 
@@ -124,6 +125,7 @@ function usage(): string {
   bili danmaku  <BV号|av号|链接> [--sample 30] [--bucket 30]
   bili asr      <BV号|av号|链接> [--chunk 30] [--segment 0-120] [--refresh]
   bili audio    <BV号|av号|链接> [--out <path>] [--format wav|mp3] [--segment 0-120]
+  bili video    <BV号|av号|链接> [--out <path>] [--segment 0-120]
   bili up       <mid|空间链接|昵称>
   bili works    <mid|空间链接|昵称> [--limit 20] [--page 1] [--order pubdate|click]
   bili feed     <mid|空间链接|昵称> [--limit 20] [--since 2026-10-01] [--type video|image|forward|article]
@@ -145,6 +147,7 @@ function usage(): string {
   asr      本地语音转写（无字幕时的兜底）：ffmpeg 拉音频 + sherpa-onnx 中文模型。
            read --asr 会自动在无字幕时走这条路。
   audio    下载音频到本地（wav/mp3），可截取片段；默认存到当前目录 <BV>.wav。
+  video    下载视频（最高分辨率，自动合并音频），默认存到当前目录 <BV>.mp4。
   up       UP 档案：昵称/签名/粉丝/投稿数/最近投稿/合集/最近动态。
   works    UP 投稿列表（分页、按时间或播放排序）。
   feed     UP 动态流（视频动态带 bvid，图文带正文）。
@@ -638,6 +641,49 @@ async function cmdAudio(
     duration: view.duration,
     out: result.file,
     format: options.format,
+    bytes: result.bytes,
+    elapsed_sec: Math.round((Date.now() - started) / 100) / 10,
+    fetched_at: new Date().toISOString(),
+  }
+}
+
+async function cmdVideo(
+  args: string[],
+  options: { out: string | undefined; segment: string | undefined; verbose: boolean },
+): Promise<Record<string, unknown>> {
+  const raw = args[0]
+  if (!raw) {
+    throw new BiliError('BAD_ARGS', '缺少视频参数', { hint: '例如：bili video BV1d8pU6xEZX' })
+  }
+  const target = parseTarget(raw)
+  const auth = await loadAuth()
+  const session = new BiliSession(auth?.cookies)
+  await session.ensureAnonymous()
+  const view = await fetchView(session, target)
+  const video = await fetchVideoTrack(session, view.bvid, view.cid)
+
+  let audioUrl: string | undefined
+  try {
+    const audio = await fetchAudioTrack(session, view.bvid, view.cid)
+    audioUrl = audio.url
+  } catch {
+    audioUrl = undefined
+  }
+
+  const outFile = options.out ?? path.join(process.cwd(), `${view.bvid}.mp4`)
+  const segment = options.segment ? parseSegment(options.segment) : undefined
+  const started = Date.now()
+  log(`video: ${view.title} (cid=${view.cid}, ${video.width}x${video.height})`, options.verbose)
+  const result = await downloadVideo(video.url, { outFile, audioUrl, segment })
+  return {
+    ok: true,
+    bvid: view.bvid,
+    cid: view.cid,
+    title: view.title,
+    duration: view.duration,
+    resolution: `${video.width}x${video.height}`,
+    out: result.file,
+    format: 'mp4',
     bytes: result.bytes,
     elapsed_sec: Math.round((Date.now() - started) / 100) / 10,
     fetched_at: new Date().toISOString(),
@@ -1416,6 +1462,11 @@ async function main(): Promise<void> {
     }
     case 'audio': {
       const result = await cmdAudio(rest, options)
+      emit(result, options.pretty)
+      return
+    }
+    case 'video': {
+      const result = await cmdVideo(rest, options)
       emit(result, options.pretty)
       return
     }

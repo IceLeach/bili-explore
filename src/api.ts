@@ -788,6 +788,17 @@ interface PlayurlResponse {
         mimeType?: string
         mime_type?: string
       }[]
+      video?: {
+        id?: number
+        baseUrl?: string
+        base_url?: string
+        bandwidth?: number
+        mimeType?: string
+        mime_type?: string
+        width?: number
+        height?: number
+        codecid?: number
+      }[]
     }
   }
 }
@@ -822,7 +833,48 @@ export async function fetchAudioTrack(
   return best
 }
 
-// ───────────────────────── 探索：UP 主 / 动态 / 专栏 ─────────────────────────
+export interface VideoTrack {
+  id: number
+  bandwidth: number
+  url: string
+  mimeType: string
+  width: number
+  height: number
+  codecid: number
+}
+
+/** 取这条视频分辨率最高的一条 DASH 视频轨（下载用）。 */
+export async function fetchVideoTrack(
+  session: BiliSession,
+  bvid: string,
+  cid: number,
+): Promise<VideoTrack> {
+  const url = `https://api.bilibili.com/x/player/playurl?bvid=${encodeURIComponent(bvid)}&cid=${cid}&fnval=4048&fourk=1`
+  const res = await session.json<PlayurlResponse>(url)
+  const video = res.data?.dash?.video ?? []
+  if (res.code !== 0 || video.length === 0) {
+    throw new BiliError('HTTP_ERROR', `拿不到视频流：${res.message}（code=${res.code}）`, {
+      hint: '登录后重试；或这条视频有版权/清晰度限制',
+    })
+  }
+  const tracks = video
+    .map((v) => ({
+      id: num(v.id),
+      bandwidth: num(v.bandwidth),
+      url: v.baseUrl ?? v.base_url ?? '',
+      mimeType: v.mimeType ?? v.mime_type ?? '',
+      width: num(v.width),
+      height: num(v.height),
+      codecid: num(v.codecid),
+    }))
+    .filter((v) => v.url)
+    .sort((a, b) => b.height - a.height || b.bandwidth - a.bandwidth)
+  const best = tracks[0]
+  if (!best) {
+    throw new BiliError('HTTP_ERROR', '视频轨为空', { hint: '换一条视频试试' })
+  }
+  return best
+}
 
 export interface UserInfo {
   mid: number

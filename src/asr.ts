@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { readFile, stat, unlink } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat, unlink } from 'node:fs/promises'
 import { promisify } from 'node:util'
 import path from 'node:path'
 import { PROJECT_ROOT } from './cache.ts'
@@ -142,6 +142,72 @@ export async function downloadAudio(
 
   const info = await stat(options.outFile)
   return { file: options.outFile, bytes: info.size }
+}
+
+export interface VideoDownloadOptions {
+  outFile: string
+  audioUrl?: string
+  segment?: { from: number; to: number }
+}
+
+/** 下载 DASH 视频轨（有音频轨就一起合并），输出 mp4。 */
+export async function downloadVideo(
+  videoUrl: string,
+  options: VideoDownloadOptions,
+): Promise<{ file: string; bytes: number }> {
+  const dir = await mkdtemp(path.join(PROJECT_ROOT, 'cache', 'video-'))
+  const videoFile = path.join(dir, 'video.mp4')
+  const audioFile = path.join(dir, 'audio.m4a')
+  try {
+    await ffmpegPull(videoUrl, videoFile, options.segment)
+    const args = ['-y', '-loglevel', 'error', '-i', videoFile]
+    if (options.audioUrl) {
+      await ffmpegPull(options.audioUrl, audioFile, options.segment)
+      args.push('-i', audioFile)
+    }
+    args.push('-c', 'copy', options.outFile)
+    try {
+      await promisify(execFile)(ffmpegBinary(), args, {
+        maxBuffer: 8 * 1024 * 1024,
+        timeout: 10 * 60_000,
+      })
+    } catch (err) {
+      throw new BiliError('NETWORK', 'ffmpeg 合并音视频失败', {
+        hint: '视频地址可能过期，重新跑一次；或换一条视频',
+        details: { cause: err instanceof Error ? err.message.slice(0, 300) : String(err) },
+      })
+    }
+    const info = await stat(options.outFile)
+    return { file: options.outFile, bytes: info.size }
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+  }
+}
+
+async function ffmpegPull(
+  url: string,
+  outFile: string,
+  segment?: { from: number; to: number },
+): Promise<void> {
+  const args = [
+    '-y',
+    '-loglevel',
+    'error',
+    '-headers',
+    `Referer: https://www.bilibili.com/\r\nUser-Agent: ${USER_AGENT}\r\n`,
+  ]
+  if (segment) {
+    args.push('-ss', String(segment.from), '-t', String(segment.to - segment.from))
+  }
+  args.push('-i', url, '-c', 'copy', outFile)
+  try {
+    await promisify(execFile)(ffmpegBinary(), args, { maxBuffer: 8 * 1024 * 1024, timeout: 10 * 60_000 })
+  } catch (err) {
+    throw new BiliError('NETWORK', 'ffmpeg 拉视频流失败', {
+      hint: '视频地址可能过期（playurl 有有效期），重新跑一次；也可能是网络问题',
+      details: { cause: err instanceof Error ? err.message.slice(0, 1500) : String(err) },
+    })
+  }
 }
 
 /** 本地转写（sherpa-onnx + Paraformer）。按 chunk 切段识别，时间戳精确到 chunk 起点。 */
